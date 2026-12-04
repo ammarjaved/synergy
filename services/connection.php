@@ -2,11 +2,11 @@
 class Connection
 {
    public $hostname = 'localhost';
-    public $database    = 'LV_Production_Bangi_East';
+    public $database    = 'gis';
     public $username     = 'postgres';
-    public $password     = 'Admin123';
+    public $password     = '123';
     //public $password     = '123';
-	public $port="5433";
+	public $port="5432";
     public $conDB;
 
     public function connectionDB(){

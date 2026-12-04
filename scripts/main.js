@@ -208,6 +208,22 @@ $(document).ready(function() {
             maxZoom: 20,
             transparent: true
         });
+		
+		var ag_grid_9757 = L.tileLayer.wms("http://121.121.232.54:7090/geoserver/TNB/wms", {
+            layers: 'TNB:ag_grid_9757',
+            format: 'image/png',
+            maxZoom: 20,
+            transparent: true
+        });
+		ag_grid_9757.addTo(map);
+		
+		var ag_wp_9757 = L.tileLayer.wms("http://121.121.232.54:7090/geoserver/TNB/wms", {
+            layers: 'TNB:ag_wp_9757',
+            format: 'image/png',
+            maxZoom: 20,
+            transparent: true
+        });
+		ag_wp_9757.addTo(map);
 
          customer = L.tileLayer.wms("http://121.121.232.54:7090/geoserver/TNB/wms", {
             layers: 'TNB:bangi_customer',
@@ -379,7 +395,7 @@ $(document).ready(function() {
                    console.log(type);
                  var json_line= layer.toGeoJSON();
                  line_feature=json_line.geometry;
-                 console.log(line_feature);
+                 console.log(JSON.stringify(line_feature));
                }
 
         });
@@ -409,6 +425,8 @@ $(document).ready(function() {
                     "Bangi Boundary": boundary,
                     " Grid 5x5":boundary_5,
 					"Grid 2x5":boundary_2,
+					"Grid 5x5 AG":ag_grid_9757,
+					"Grid Boundary AG":ag_wp_9757,
                     "Bangi Customer":customer,
                     "Meter Not Exist":dp,
                     "Meter Exist":dp2

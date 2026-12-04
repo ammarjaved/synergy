@@ -1,0 +1,8 @@
+# database dumps and backups (large, and they hold customer data)
+*.sql
+*.backup
+_backup/
+# old files kept locally only
+_old/
+# logs written by the setup scripts
+setup/*.log

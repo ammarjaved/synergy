@@ -1,0 +1,10 @@
+10:43:35  ok     begin: 0 rows (0s)
+10:43:35  ok     delete other boundaries: 75 rows (0s)
+10:43:35  ok     prepare area pieces: 21 rows (0s)
+10:43:35  ok     index area pieces: 0 rows (0s)
+10:44:00  ok     delete customers outside the areas or without a location: 3234989 rows (25s)
+10:44:00  ok     commit: 0 rows (0s)
+10:44:15  ok     reclaim disk space (opc_new): 0 rows (15s)
+10:44:15  ok     reclaim disk space (lv_boundary): 0 rows (0s)
+10:44:15  DONE   boundaries: Petaling Jaya North, Petaling Jaya South, Shah Alam North, Shah Alam South
+10:44:15         customers: 340436 (124 MB on disk); area extent BOX(101.47319918056347 2.975854042090527,101.66991760125718 3.19652208787488)

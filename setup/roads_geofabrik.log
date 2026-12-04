@@ -1,0 +1,27 @@
+11:33:47  ok     using the copy downloaded earlier today (242 MB)
+11:33:47         extracting roads with QGIS 3.40.15 ogr2ogr (reads the whole file, a few minutes)
+11:34:07  ok     ogr2ogr finished (21s): 0...10...20...30...40...50...60...70...80...90...100 - done in 00:00:19.
+11:34:07  ok     drop the old roads table: 0 rows (0s)
+11:34:08  ok     clip roads to the LV boundaries: 39886 rows (1s)
+11:34:08  ok     drop empty pieces: 0 rows (0s)
+11:34:08  ok     primary key: 0 rows (0s)
+11:34:08  ok     spatial index: 0 rows (0s)
+11:34:08  ok     road type index: 0 rows (0s)
+11:34:08  ok     note the source: 0 rows (0s)
+11:34:08  ok     drop the staging table: 0 rows (0s)
+11:34:08  ok     analyze: 0 rows (0s)
+11:34:09  DONE
+service           20036 roads   1980 km
+residential        8747 roads   1289 km
+unclassified       2838 roads    467 km
+tertiary           2398 roads    351 km
+primary            1474 roads    227 km
+secondary          1493 roads    199 km
+motorway            579 roads    163 km
+motorway_link       770 roads    112 km
+trunk               252 roads     50 km
+primary_link        487 roads     37 km
+trunk_link          177 roads     23 km
+secondary_link      334 roads     15 km
+tertiary_link       298 roads     11 km
+living_street         3 roads      1 km

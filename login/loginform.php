@@ -1,110 +1,44 @@
 <?php
 session_start();
-$loc='http://' . $_SERVER['HTTP_HOST'];
-if(isset($_SESSION['logedin'])){
-        header("Location:".$loc. "/syenergy/index.php");
-
-}
+if (isset($_SESSION['logedin'])) { header('Location: ../index.php'); exit; }
 ?>
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-<title>Login</title>
-
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script src="http://ajax.googleapis.com/ajax/libs/jquery/1.7/jquery.js"></script>
-    <script src="jquery.form.js"></script>
-
-
-	 <script>
-        addEventListener("load", function () {
-            setTimeout(hideURLbar, 0);
-        }, false);
-
-        function hideURLbar() {
-            window.scrollTo(0, 1);
-        }
-    </script>
-
-
-	<!-- Custom Theme files -->
-	<link href="css/style.css" rel="stylesheet" type="text/css" media="all" />
-	<link href="css/font-awesome.min.css" rel="stylesheet" type="text/css" media="all" />
-	<!-- //Custom Theme files -->
-
-	<!-- web font -->
-	<link href="//fonts.googleapis.com/css?family=Hind:300,400,500,600,700" rel="stylesheet">
-	<!-- //web font -->
-
-
-	 <script>
-
-        $(document).ready(function() {
-            // bind 'myForm' and provide a simple callback function
-            $('#login-form').ajaxForm(function(response) {
-                if(response=='success'){
-                    window.location="../index.php";
-                }else{
-                    $("#errormessage").html("<p style='color: orange'>Failed To Loging Wrong Username or Password</p>");
-                }
-            });
-
-
-        });
-
-    </script>
-
+<title>Sign in | Aerosynergy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../css/app.css?v=1">
+<link rel="stylesheet" href="../css/auth.css?v=1">
 </head>
 <body>
-
-<!-- main -->
-<div class="w3layouts-main" > 
-	<div class="bg-layer">
-		<h1 class="hed">.</h1>
-		<div class="header-main">
-			<div class="main-icon">
-			<img src="images/logo.png" alt="Aerosybergy" height="50" width="160" style="margin-bottom: 20px;">
-			</div>
-			<div class="header-left-bottom">
-				<form id="login-form" method="post" action="../services/login.php">
-					<div class="icon1">
-						<span class="fa fa-user"></span>
-                         <input type="text" name="username" placeholder="Username" required=""/>						
-					</div>
-					<div class="icon1">
-						<span class="fa fa-lock"></span>
-						<input type="password" name="password" placeholder="Password" required=""/>
-					</div>
-					
-					<div class="bottom">
-
-						<button class="btn">LogIn</button>
-
-						
-					</div>
-					<div style="margin-top: 5px;">
-						<!-- <span style="color: white">Not Registered ? </span>
-							<a class="cc" href="signup.php">Create an Account </a> -->
-					
-					</div>
-				
-				</form>	
-			</div>
-			<div class="form-group text-center" id="errormessage">
-			
-		</div>
-		</div>
-		<!-- copyright -->
-	<!-- 	<div class="copyright">
-			<p>Designed and Developed By :  <a href="#" target="_blank"></a></p>
-		</div> -->
-		<!-- //copyright --> 
-
-	</div>
-
-</div>	
-<!-- //main -->
-
+<div class="auth">
+  <main class="auth-form">
+    <img src="../imgs/logo.png" alt="Aerosynergy Solutions">
+    <h1>Sign in</h1>
+    <p class="lead">Use your Aerosynergy account to open the demand point map.</p>
+    <form id="loginForm">
+      <label class="field"><span>Username</span><input class="input" name="username" autocomplete="username" required autofocus></label>
+      <label class="field"><span>Password</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
+      <div class="auth-error" id="err" role="alert" hidden></div>
+      <button class="btn btn-primary" type="submit" id="go">Sign in</button>
+    </form>
+  </main>
+  <?php include(__DIR__ . '/_art.php'); ?>
+</div>
+<script>
+document.getElementById('loginForm').addEventListener('submit', function (e) {
+  e.preventDefault();
+  var err = document.getElementById('err'), go = document.getElementById('go');
+  err.hidden = true; go.disabled = true;
+  fetch('../services/api.php?action=login', { method: 'POST', body: new FormData(this), credentials: 'same-origin' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d.ok) { location.href = '../index.php'; return; } throw new Error(d.error); })
+    .catch(function (x) { err.textContent = x.message || 'Could not reach the server. Try again.'; err.hidden = false; go.disabled = false; });
+});
+</script>
 </body>
 </html>
