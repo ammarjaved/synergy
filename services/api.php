@@ -40,31 +40,34 @@ function num($k) { $v = p($k); if (!is_numeric($v)) fail("Missing or invalid $k.
 /* ---------- account ---------- */
 if ($action === 'login') {
     $name = p('username'); $pass = isset($_POST['password']) ? (string) $_POST['password'] : '';
-    $u = row($db, 'SELECT id, user_name, password FROM public.tbl_users WHERE user_name = $1 LIMIT 1', array($name));
-    if (!$u || !hash_equals((string) $u['password'], $pass)) fail('Wrong username or password.', 401);
+    $u = row($db, 'SELECT id, user_name, password, role, active FROM public.tbl_users WHERE lower(user_name) = lower($1) LIMIT 1', array($name));
+    $stored = $u ? (string) $u['password'] : '';
+    $hashed = strpos($stored, '$2y$') === 0 || strpos($stored, '$argon2') === 0;
+    $good = $u && ($hashed ? password_verify($pass, $stored) : ($stored !== '' && hash_equals($stored, $pass)));
+    if (!$good) fail('Wrong username or password.', 401);
+    if ($u['active'] !== 't') fail('This account is switched off. Ask an admin to switch it back on.', 403);
+    if (!$hashed || password_needs_rehash($stored, PASSWORD_DEFAULT))   // store old plain-text passwords as hashes from now on
+        q($db, 'UPDATE public.tbl_users SET password = $1 WHERE id = $2', array(password_hash($pass, PASSWORD_DEFAULT), $u['id']));
     session_regenerate_id(true);
     $_SESSION['logedin'] = $u['user_name'];
     $_SESSION['user_id'] = $u['id'];
+    $_SESSION['role'] = $u['role'];
     out(array('ok' => true));
 }
-if ($action === 'signup') {
-    $name = p('name'); $email = p('email');
-    $pass = isset($_POST['password']) ? (string) $_POST['password'] : '';
-    $pass2 = isset($_POST['cpassword']) ? (string) $_POST['cpassword'] : '';
-    if ($name === '' || $pass === '') fail('Enter a username and a password.');
-    if ($pass !== $pass2) fail('The two passwords do not match.');
-    if (strlen($pass) > 20) fail('Use a password of 20 characters or fewer.');
-    if (row($db, 'SELECT 1 FROM public.tbl_users WHERE user_name = $1', array($name))) fail('That username is already taken.');
-    q($db, 'INSERT INTO public.tbl_users (user_name, email, password) VALUES ($1, $2, $3)', array($name, $email === '' ? null : $email, $pass));
-    out(array('ok' => true));
-}
+if ($action === 'signup') fail('Accounts are created by an admin. Ask your admin for a login.', 403);
 if ($action === 'logout') {
     $_SESSION = array(); session_destroy();
     header('Location: ../login/loginform.php'); exit;
 }
 
 if (!$uid) fail('Your session has ended. Sign in again.', 401);
+$me = row($db, 'SELECT id, user_name, role, active FROM public.tbl_users WHERE id = $1', array($uid));
+if (!$me || $me['active'] !== 't') { $_SESSION = array(); session_destroy(); fail('Your account is switched off. Ask an admin.', 401); }
+$_SESSION['role'] = $me['role'];
+$isAdmin = $me['role'] === 'admin';
 session_write_close();   // do not hold the session lock while querying
+function need_admin() { global $isAdmin; if (!$isAdmin) fail('Only an admin can do that.', 403); }
+function valid_date($v) { return preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && checkdate((int) substr($v, 5, 2), (int) substr($v, 8, 2), (int) substr($v, 0, 4)); }
 
 $DP_COLS = "p_id, device_id, status, db_oper, remarks, house_no, str_name, dist_tranx, meter_no, comment,
             ST_X(geom) AS lng, ST_Y(geom) AS lat";
@@ -198,11 +201,40 @@ case 'suggest':
 case 'customer':
     if (p('id') !== '') { $where = 'c.id = $1'; $arg = (int) p('id'); }
     else { $where = 'c.device_no = $1'; $arg = p('q'); }
-    $r = row($db, "SELECT (to_jsonb(c) - 'geom')::text AS props, ST_X(c.geom) AS lng, ST_Y(c.geom) AS lat
+    $r = row($db, "SELECT (to_jsonb(c) - 'geom' - 'geom_original')::text AS props, ST_X(c.geom) AS lng, ST_Y(c.geom) AS lat,
+                          round(ST_Distance(c.geom::geography, c.geom_original::geography)::numeric, 1) AS moved_m
                    FROM public.opc_new c WHERE $where LIMIT 1", array($arg));
     if (!$r) fail(p('id') !== '' ? 'That customer no longer exists.' : 'No customer has meter "' . p('q') . '".', 404);
     out(array('ok' => true, 'customer' => json_decode($r['props'], true),
-              'lng' => $r['lng'] === null ? null : (float) $r['lng'], 'lat' => $r['lat'] === null ? null : (float) $r['lat']));
+              'lng' => $r['lng'] === null ? null : (float) $r['lng'], 'lat' => $r['lat'] === null ? null : (float) $r['lat'],
+              'moved_m' => $r['moved_m'] === null ? null : (float) $r['moved_m']));
+
+case 'customers_at':
+    // several customers can sit on (almost) the same spot: list them so one can be picked
+    $ids = array_values(array_filter(array_map('intval', explode(',', p('ids')))));
+    if (!$ids || count($ids) > 50) fail('Pick between 1 and 50 customers.');
+    out(array('ok' => true, 'customers' => rows($db,
+        "SELECT id, device_no, coalesce(customer_name, '') AS customer_name, coalesce(address, '') AS address, device_id, moved_at IS NOT NULL AS moved
+         FROM public.opc_new WHERE id = ANY($1::int[]) ORDER BY address, device_no", array('{' . implode(',', $ids) . '}'))));
+
+case 'customer_move':
+    // keeps the position from before the first move in geom_original
+    $id = (int) p('id'); $lng = num('lng'); $lat = num('lat');
+    if ($lng < 99 || $lng > 120 || $lat < 0.5 || $lat > 8) fail('That location is outside Malaysia.');
+    $r = row($db, "UPDATE public.opc_new SET geom_original = coalesce(geom_original, geom),
+                          geom = ST_SetSRID(ST_MakePoint($2, $3), 4326), moved_by = $4, moved_at = now()
+                   WHERE id = $1
+                   RETURNING id, device_no, round(ST_Distance(geom::geography, geom_original::geography)::numeric, 1) AS moved_m",
+             array($id, $lng, $lat, $me['user_name']));
+    if (!$r) fail('That customer no longer exists.', 404);
+    out(array('ok' => true, 'customer' => $r));
+
+case 'customer_restore':
+    // back to the original position
+    $r = row($db, "UPDATE public.opc_new SET geom = geom_original, geom_original = NULL, moved_by = NULL, moved_at = NULL
+                   WHERE id = $1 AND geom_original IS NOT NULL RETURNING id, device_no", array((int) p('id')));
+    if (!$r) fail('That customer has not been moved.', 404);
+    out(array('ok' => true, 'customer' => $r));
 
 case 'summary':
     $r = row($db, "SELECT (SELECT count(*) FROM public.demand_point WHERE user_id = $1) AS points,
@@ -210,5 +242,108 @@ case 'summary':
                           (SELECT greatest(reltuples, 0)::bigint FROM pg_class WHERE oid = 'public.opc_new'::regclass) AS customers,
                           (SELECT count(*) FROM public.lv_boundary) AS boundaries", array($uid));
     out(array('ok' => true) + array_map('intval', $r));
+}
+switch ($action) {
+
+/* ---------- dashboard ---------- */
+case 'dashboard':
+    // from / to are inclusive calendar days (YYYY-MM-DD); default is today
+    $today = row($db, 'SELECT current_date::text AS d')['d'];
+    $from = p('from', $today); $to = p('to', $today);
+    if (!valid_date($from) || !valid_date($to)) fail('Pick a valid start and end date.');
+    if ($from > $to) { $t = $from; $from = $to; $to = $t; }
+    // admins see everyone; other users see only their own points
+    $scope = $isAdmin ? 'TRUE' : 'd.user_id = ' . (int) $uid;
+    $tot = row($db, "SELECT count(*) AS points,
+                            count(*) FILTER (WHERE coalesce(d.meter_no, '') <> '') AS with_meter,
+                            count(*) FILTER (WHERE d.date_created >= current_date) AS today,
+                            count(*) FILTER (WHERE d.date_created >= $1::date AND d.date_created < $2::date + 1) AS in_range,
+                            count(*) FILTER (WHERE d.date_created >= $1::date AND d.date_created < $2::date + 1 AND coalesce(d.meter_no, '') <> '') AS in_range_with_meter
+                     FROM public.demand_point d WHERE $scope", array($from, $to));
+    $tot = array_map('intval', $tot);
+    if ($isAdmin) {
+        $u = row($db, 'SELECT count(*) AS users, count(*) FILTER (WHERE active) AS active_users, count(*) FILTER (WHERE role = \'admin\') AS admins FROM public.tbl_users');
+        $tot += array_map('intval', $u);
+    }
+    $userFilter = $isAdmin ? '' : 'WHERE u.id = ' . (int) $uid;
+    $rows = rows($db, "SELECT u.id, u.user_name, u.role, u.active,
+                              count(d.p_id) AS total,
+                              count(d.p_id) FILTER (WHERE d.date_created >= current_date) AS today,
+                              count(d.p_id) FILTER (WHERE d.date_created >= $1::date AND d.date_created < $2::date + 1) AS in_range,
+                              count(d.p_id) FILTER (WHERE d.date_created >= $1::date AND d.date_created < $2::date + 1 AND coalesce(d.meter_no, '') <> '') AS in_range_with_meter,
+                              to_char(max(d.date_created), 'YYYY-MM-DD HH24:MI') AS last_added
+                       FROM public.tbl_users u LEFT JOIN public.demand_point d ON d.user_id = u.id
+                       $userFilter
+                       GROUP BY u.id ORDER BY count(d.p_id) FILTER (WHERE d.date_created >= $1::date AND d.date_created < $2::date + 1) DESC, u.user_name",
+                 array($from, $to));
+    if ($isAdmin) {   // points with no (or a removed) user
+        $orphan = row($db, "SELECT count(*) AS total, count(*) FILTER (WHERE date_created >= current_date) AS today,
+                                   count(*) FILTER (WHERE date_created >= $1::date AND date_created < $2::date + 1) AS in_range,
+                                   count(*) FILTER (WHERE date_created >= $1::date AND date_created < $2::date + 1 AND coalesce(meter_no, '') <> '') AS in_range_with_meter,
+                                   to_char(max(date_created), 'YYYY-MM-DD HH24:MI') AS last_added
+                            FROM public.demand_point d WHERE NOT EXISTS (SELECT 1 FROM public.tbl_users u WHERE u.id = d.user_id)", array($from, $to));
+        if ((int) $orphan['total'] > 0) $rows[] = array('id' => null, 'user_name' => 'No user', 'role' => '', 'active' => 't') + $orphan;
+    }
+    // points per day in the range (for the daily list)
+    $days = rows($db, "SELECT to_char(day, 'YYYY-MM-DD') AS day, count(d.p_id) AS points
+                       FROM generate_series($1::date, $2::date, interval '1 day') AS day
+                       LEFT JOIN public.demand_point d ON d.date_created >= day AND d.date_created < day + interval '1 day' AND $scope
+                       GROUP BY day ORDER BY day", array($from, $to));
+    out(array('ok' => true, 'today' => $today, 'from' => $from, 'to' => $to, 'is_admin' => $isAdmin,
+              'totals' => $tot, 'users' => $rows, 'days' => count($days) <= 366 ? $days : array()));
+
+/* ---------- users (admin only) ---------- */
+case 'users':
+    need_admin();
+    out(array('ok' => true, 'me' => (int) $uid, 'users' => rows($db,
+        "SELECT u.id, u.user_name, u.email, u.role, u.active, to_char(u.created_at, 'YYYY-MM-DD') AS created,
+                c.user_name AS created_by, (SELECT count(*) FROM public.demand_point d WHERE d.user_id = u.id) AS points
+         FROM public.tbl_users u LEFT JOIN public.tbl_users c ON c.id = u.created_by ORDER BY lower(u.user_name)")));
+
+case 'user_create':
+    need_admin();
+    $name = p('user_name'); $email = p('email'); $role = p('role', 'user');
+    $pass = isset($_POST['password']) ? (string) $_POST['password'] : '';
+    if (!preg_match('/^[A-Za-z0-9._-]{3,50}$/', $name)) fail('Use 3 to 50 letters, numbers, dots, dashes or underscores for the username.');
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) fail('That email address does not look right.');
+    if (strlen($pass) < 8) fail('Use a password of at least 8 characters.');
+    if (!in_array($role, array('admin', 'user'), true)) fail('Pick a role.');
+    if (row($db, 'SELECT 1 FROM public.tbl_users WHERE lower(user_name) = lower($1)', array($name))) fail('The username ' . $name . ' is already taken.', 409);
+    $r = row($db, 'INSERT INTO public.tbl_users (user_name, email, password, role, active, created_by) VALUES ($1, $2, $3, $4, true, $5) RETURNING id, user_name',
+             array($name, $email === '' ? null : $email, password_hash($pass, PASSWORD_DEFAULT), $role, $uid));
+    out(array('ok' => true, 'user' => $r));
+
+case 'user_update':
+    need_admin();
+    $id = (int) p('id');
+    $u = row($db, 'SELECT id, user_name, role, active FROM public.tbl_users WHERE id = $1', array($id));
+    if (!$u) fail('That user no longer exists.', 404);
+    $sets = array(); $args = array();
+    if (p('role') !== '') {
+        if (!in_array(p('role'), array('admin', 'user'), true)) fail('Pick a role.');
+        $sets[] = 'role'; $args[] = p('role');
+    }
+    if (p('active') !== '') { $sets[] = 'active'; $args[] = p('active') === '1' ? 't' : 'f'; }
+    if (isset($_POST['email'])) {
+        $email = p('email');
+        if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) fail('That email address does not look right.');
+        $sets[] = 'email'; $args[] = $email === '' ? null : $email;
+    }
+    if (isset($_POST['password']) && $_POST['password'] !== '') {
+        if (strlen($_POST['password']) < 8) fail('Use a password of at least 8 characters.');
+        $sets[] = 'password'; $args[] = password_hash((string) $_POST['password'], PASSWORD_DEFAULT);
+    }
+    if (!$sets) fail('Nothing to change.');
+    $newRole = in_array('role', $sets) ? $args[array_search('role', $sets)] : $u['role'];
+    $newActive = in_array('active', $sets) ? $args[array_search('active', $sets)] : $u['active'];
+    if ($id === (int) $uid && ($newRole !== 'admin' || $newActive !== 't')) fail('You cannot remove your own admin rights or switch off your own account.');
+    if ($u['role'] === 'admin' && ($newRole !== 'admin' || $newActive !== 't')) {
+        $others = (int) row($db, "SELECT count(*) AS n FROM public.tbl_users WHERE role = 'admin' AND active AND id <> $1", array($id))['n'];
+        if ($others === 0) fail('Keep at least one active admin.');
+    }
+    $assign = array(); foreach ($sets as $i => $col) $assign[] = "$col = $" . ($i + 1);
+    $args[] = $id;
+    q($db, 'UPDATE public.tbl_users SET ' . implode(', ', $assign) . ' WHERE id = $' . count($args), $args);
+    out(array('ok' => true));
 }
 fail('Unknown action.', 404);

@@ -53,7 +53,7 @@ if ($l === 'lv_boundary') {
         // one dot per customer; details are fetched on click
         $margin = 0.02;
         $sql = "WITH $ENV,
-          c AS (SELECT c.id, (c.device_id IS NOT NULL) AS linked,
+          c AS (SELECT c.id, (c.device_id IS NOT NULL) AS linked, (c.moved_at IS NOT NULL) AS moved,
                        ST_AsMVTGeom(ST_Transform(c.geom, 3857), env.e, 4096, 32, true) AS geom
                 FROM public.opc_new c, env WHERE c.geom && env.e4)
           SELECT coalesce((SELECT ST_AsMVT(c, 'customer', 4096, 'geom') FROM c WHERE geom IS NOT NULL), ''::bytea) AS mvt";

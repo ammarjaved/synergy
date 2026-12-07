@@ -106,8 +106,9 @@
         { id: 'customer', type: 'circle', source: 'customer', 'source-layer': 'customer', minzoom: 11,
           paint: { 'circle-color': '#178a5b',
                    'circle-opacity': ['case', ['has', 'n'], 0.75, 1],
-                   'circle-stroke-color': ['case', ['==', ['get', 'linked'], true], '#4651c4', '#ffffff'],   // blue ring: linked to a demand point
-                   'circle-stroke-width': ['case', ['==', ['get', 'linked'], true], 2, ['has', 'n'], 0.6, 1],
+                   // blue ring: linked to a demand point; amber ring: moved by hand
+                   'circle-stroke-color': ['case', ['==', ['get', 'linked'], true], '#4651c4', ['==', ['get', 'moved'], true], '#f0a202', '#ffffff'],
+                   'circle-stroke-width': ['case', ['any', ['==', ['get', 'linked'], true], ['==', ['get', 'moved'], true]], 2, ['has', 'n'], 0.6, 1],
                    'circle-radius': ['interpolate', ['linear'], ['zoom'],
                      11, ['case', ['has', 'n'], GROUP_RADIUS, 3],
                      15, ['case', ['has', 'n'], GROUP_RADIUS, 3],
@@ -184,7 +185,8 @@
   var HINTS = {
     add: function () { return state.snapLine ? 'Click the map to add a demand point. It will snap onto your line.' : 'Click the map where the new demand point belongs.'; },
     line: function () { return 'Click each corner of the snap line. Double-click the last corner to finish.'; },
-    move: function () { return 'Click the new location for ' + (state.selected ? state.selected.device_id : 'the point') + '. Press Esc to cancel.'; }
+    move: function () { return 'Click the new location for ' + (state.selected ? state.selected.device_id : 'the point') + '. Press Esc to cancel.'; },
+    custmove: function () { return 'Click where meter ' + (cust ? cust.device_no : '') + ' belongs, or drag its green marker. Press Esc to stop.'; }
   };
   function setMode(mode) {
     if (state.mode === 'line' && mode !== 'line') { state.drawing = []; }
@@ -192,7 +194,7 @@
     renderSnap();
     document.querySelectorAll('.tool[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === mode)); });
     var c = map.getContainer().classList;
-    ['map-add', 'map-line', 'map-move'].forEach(function (k) { c.remove(k); });
+    ['map-add', 'map-line', 'map-move', 'map-custmove'].forEach(function (k) { c.remove(k); });
     if (mode !== 'select') c.add('map-' + mode);
     if (mode === 'line') map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
     var hint = $('hint');
@@ -380,6 +382,7 @@
     device_no: 'Meter no', device_id: 'Demand point', customer_name: 'Customer name', ca_number: 'CA number',
     address: 'Address', premise_type: 'Premise type', premise_id: 'Premise id', installation: 'Installation',
     mr_unit: 'MR unit', connection_object: 'Connection object', move_in_date: 'Moved in', source_file: 'Added from',
+    moved_by: 'Position moved by', moved_at: 'Position moved on',
     station: 'Station', station_description: 'Station name', state: 'State', gps_coordinate: 'GPS',
     voltage_level: 'Voltage level', rate_category: 'Rate category', installation_type: 'Installation type',
     logical_device_no: 'Logical device no', device_cat: 'Meter type', id: 'Record id'
@@ -395,19 +398,85 @@
         if (v === null || String(v).trim() === '') return;
         var dt = document.createElement('dt'), dd = document.createElement('dd');
         var label = CUSTOMER_FIELDS[k] || k.replace(/_/g, ' '); dt.textContent = label.charAt(0).toUpperCase() + label.slice(1);
-        dd.textContent = String(v).trim(); dl.appendChild(dt); dl.appendChild(dd);
+        dd.textContent = k === 'moved_at' ? String(v).replace('T', ' ').slice(0, 16) : String(v).trim(); dl.appendChild(dt); dl.appendChild(dd);
       });
       dl.hidden = false; $('custEmpty').hidden = true;
+      $('custPick').hidden = true;
       if (custMarker) { custMarker.remove(); custMarker = null; }
+      cust = { id: r.customer.id, device_no: r.customer.device_no, lng: r.lng, lat: r.lat };
+      moveBar(false);
+      $('custActions').hidden = r.lng === null;
+      $('custRestore').hidden = r.moved_m === null;
+      $('custMovedNote').hidden = r.moved_m === null;
+      if (r.moved_m !== null) $('custMovedNote').textContent = 'Moved ' + r.moved_m + ' m from its original position' + (r.customer.moved_by ? ' by ' + r.customer.moved_by : '') + '.';
       if (r.lng !== null && r.lat !== null) {
-        var el = document.createElement('div'); el.className = 'cust-marker';
-        custMarker = new maplibregl.Marker({ element: el }).setLngLat([r.lng, r.lat]).addTo(map);
+        var el = document.createElement('div'); el.className = 'cust-marker'; el.title = 'Drag to move this customer';
+        custMarker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([r.lng, r.lat]).addTo(map);
+        custMarker.on('dragend', function () { moveBar(true); });
         if (params.q !== undefined) map.flyTo({ center: [r.lng, r.lat], zoom: Math.max(map.getZoom(), 18) });
       }
     });
   }
+
+  /* ---------- moving customers (to separate overlapping points) ---------- */
+  var cust = null;
+  function metresBetween(a, b) {
+    var R = 6371000, toRad = Math.PI / 180, dLat = (b[1] - a[1]) * toRad, dLng = (b[0] - a[0]) * toRad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a[1] * toRad) * Math.cos(b[1] * toRad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function moveBar(show) {
+    var bar = $('custMoveBar');
+    if (!show || !cust || !custMarker) { bar.hidden = true; return; }
+    var p = custMarker.getLngLat();
+    $('custMoveText').textContent = 'New position, ' + metresBetween([cust.lng, cust.lat], [p.lng, p.lat]).toFixed(1) + ' m from where it was. Save it?';
+    bar.hidden = false;
+  }
+  function refreshCustomers() {
+    // new tile URLs so the browser fetches fresh customer tiles
+    map.getSource('customer').setTiles([TILES + '?l=customer&z={z}&x={x}&y={y}&v=' + Date.now()]);
+  }
+  $('custMoveBtn').addEventListener('click', function () { setMode(state.mode === 'custmove' ? 'select' : 'custmove'); });
+  $('custMoveCancel').addEventListener('click', function () {
+    if (custMarker && cust) custMarker.setLngLat([cust.lng, cust.lat]);
+    moveBar(false); if (state.mode === 'custmove') setMode('select');
+  });
+  $('custMoveSave').addEventListener('click', function () {
+    if (!cust || !custMarker) return;
+    var p = custMarker.getLngLat(), btn = $('custMoveSave'); btn.disabled = true;
+    api('customer_move', { id: cust.id, lng: p.lng, lat: p.lat }, true).then(function (r) {
+      if (state.mode === 'custmove') setMode('select');
+      refreshCustomers();
+      toast('Moved meter ' + r.customer.device_no + ' (' + r.customer.moved_m + ' m from its original position)');
+      return showCustomer({ id: cust.id });
+    }).catch(oops).then(function () { btn.disabled = false; });
+  });
+  $('custRestore').addEventListener('click', function () {
+    if (!cust) return;
+    api('customer_restore', { id: cust.id }, true).then(function (r) {
+      refreshCustomers();
+      toast('Meter ' + r.customer.device_no + ' is back at its original position');
+      return showCustomer({ id: cust.id });
+    }).catch(oops);
+  });
+  // several customers under the click: list them to pick one
+  function pickCustomer(ids) {
+    return api('customers_at', { ids: ids.join(',') }).then(function (r) {
+      openCustomers(true);
+      var list = $('custPickList'); list.innerHTML = '';
+      $('custPickTitle').textContent = r.customers.length + ' customers here. Pick one:';
+      r.customers.forEach(function (c) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'pick';
+        var t = document.createElement('b'); t.textContent = c.device_no + (c.moved === 't' ? ' (moved)' : ''); b.appendChild(t);
+        var s = document.createElement('span'); s.textContent = [c.customer_name, c.address].filter(Boolean).join(', ') || 'No address'; b.appendChild(s);
+        b.onclick = function () { showCustomer({ id: c.id }).catch(oops); };
+        list.appendChild(b);
+      });
+      $('custPick').hidden = false; $('custKv').hidden = true; $('custEmpty').hidden = true; $('custActions').hidden = true; moveBar(false);
+    });
+  }
   $('btnCustomers').addEventListener('click', function () { openCustomers($('custPanel').hidden); });
-  $('custClose').addEventListener('click', function () { openCustomers(false); });
+  $('custClose').addEventListener('click', function () { $('custMoveCancel').click(); openCustomers(false); });
   $('custSearch').addEventListener('submit', function (e) {
     e.preventDefault();
     var term = $('custQ').value.trim(); if (!term) return;
@@ -419,12 +488,17 @@
     if (state.mode === 'add') return addPoint(e.lngLat);
     if (state.mode === 'move') return movePoint(e.lngLat);
     if (state.mode === 'line') { state.drawing.push([e.lngLat.lng, e.lngLat.lat]); renderSnap(); return; }
+    if (state.mode === 'custmove') { if (custMarker) { custMarker.setLngLat(e.lngLat); moveBar(true); } return; }
     var box = [[e.point.x - 7, e.point.y - 7], [e.point.x + 7, e.point.y + 7]];
     var hits = map.queryRenderedFeatures(box, { layers: ['dp-no', 'dp-yes'] });
     if (hits.length) { selectPoint(hits[0].properties.p_id); return; }
     hits = map.queryRenderedFeatures(box, { layers: ['customer'] });
     if (!hits.length) return;
-    if (hits[0].properties.id !== undefined) { showCustomer({ id: hits[0].properties.id }).catch(oops); return; }
+    if (hits[0].properties.id !== undefined) {
+      var ids = []; hits.forEach(function (h) { if (h.properties.id !== undefined && ids.indexOf(h.properties.id) < 0) ids.push(h.properties.id); });
+      (ids.length > 1 ? pickCustomer(ids.slice(0, 50)) : showCustomer({ id: ids[0] })).catch(oops);
+      return;
+    }
     // a group of customers: zoom in until they show one by one
     map.flyTo({ center: hits[0].geometry.coordinates, zoom: Math.max(15.5, map.getZoom() + 2) });
   });

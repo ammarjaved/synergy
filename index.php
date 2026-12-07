@@ -5,6 +5,7 @@ if (!isset($_SESSION['logedin'])) {
     exit;
 }
 $userName = $_SESSION['logedin'];
+$isAdmin = isset($_SESSION['role']) && $_SESSION['role'] === 'admin';
 $userId = (int) $_SESSION['user_id'];
 session_write_close();
 ?>
@@ -18,7 +19,7 @@ session_write_close();
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="css/app.css?v=1">
+<link rel="stylesheet" href="css/app.css?v=2">
 </head>
 <body>
 <div class="app">
@@ -121,6 +122,8 @@ session_write_close();
 
     <div class="topright">
       <button class="chip" type="button" id="btnCustomers" aria-pressed="false">Customers</button>
+      <a class="chip" href="dashboard.php">Dashboard</a>
+      <?php if ($isAdmin): ?><a class="chip" href="users.php">Users</a><?php endif; ?>
       <span class="chip" title="Signed in"><?php echo htmlspecialchars($userName); ?></span>
       <a class="chip" href="services/api.php?action=logout">Sign out</a>
     </div>
@@ -155,6 +158,24 @@ session_write_close();
         <datalist id="custSuggest"></datalist>
       </form>
       <div class="empty" id="custEmpty"></div>
+      <div id="custPick" hidden>
+        <p class="pick-title" id="custPickTitle"></p>
+        <div class="pick-list" id="custPickList"></div>
+      </div>
+      <div class="cust-actions" id="custActions" hidden>
+        <div class="actions">
+          <button class="btn" type="button" id="custMoveBtn" title="Click the map, or drag the green marker">Move</button>
+          <button class="btn" type="button" id="custRestore" hidden>Put back</button>
+        </div>
+        <p class="note" id="custMovedNote" hidden></p>
+        <div class="move-bar" id="custMoveBar" hidden>
+          <span id="custMoveText"></span>
+          <div class="actions">
+            <button class="btn btn-primary" type="button" id="custMoveSave">Save position</button>
+            <button class="btn" type="button" id="custMoveCancel">Cancel</button>
+          </div>
+        </div>
+      </div>
       <dl class="kv" id="custKv" hidden></dl>
     </div>
   </aside>
@@ -171,6 +192,6 @@ session_write_close();
 
 <script>window.SYNERGY = { userId: <?php echo $userId; ?> };</script>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="scripts/app.js?v=10"></script>
+<script src="scripts/app.js?v=11"></script>
 </body>
 </html>

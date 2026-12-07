@@ -6,3 +6,5 @@ _backup/
 _old/
 # logs written by the setup scripts
 setup/*.log
+# database credentials differ per machine; copy services/connection.example.php to services/connection.php
+services/connection.php
