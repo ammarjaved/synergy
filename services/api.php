@@ -69,6 +69,14 @@ session_write_close();   // do not hold the session lock while querying
 function need_admin() { global $isAdmin; if (!$isAdmin) fail('Only an admin can do that.', 403); }
 function valid_date($v) { return preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && checkdate((int) substr($v, 5, 2), (int) substr($v, 8, 2), (int) substr($v, 0, 4)); }
 
+function may_edit($db, $pid) {
+    global $isAdmin, $uid;
+    $p = row($db, 'SELECT d.p_id, d.device_id, d.user_id, coalesce(u.user_name, \'an unknown user\') AS owner
+                   FROM public.demand_point d LEFT JOIN public.tbl_users u ON u.id = d.user_id WHERE d.p_id = $1', array((int) $pid));
+    if (!$p) fail('That demand point no longer exists.', 404);
+    if (!$isAdmin && (int) $p['user_id'] !== (int) $uid) fail('This point was added by ' . $p['owner'] . '. Only they or an admin can change it.', 403);
+    return $p;
+}
 $DP_COLS = "p_id, device_id, status, db_oper, remarks, house_no, str_name, dist_tranx, meter_no, comment,
             ST_X(geom) AS lng, ST_Y(geom) AS lat";
 
@@ -81,8 +89,11 @@ case 'points':
               'properties', json_build_object(
                  'p_id', p_id, 'device_id', device_id, 'status', status, 'db_oper', db_oper, 'remarks', remarks,
                  'house_no', house_no, 'str_name', str_name, 'dist_tranx', dist_tranx, 'meter_no', meter_no,
-                 'comment', comment, 'has_meter', coalesce(meter_no, '') <> ''))), '[]'::json) AS f
-            FROM public.demand_point WHERE user_id = $1 AND geom IS NOT NULL", array($uid));
+                 'comment', comment, 'has_meter', coalesce(meter_no, '') <> '',
+                 'added_by', coalesce(u.user_name, 'unknown user'),
+                 'can_edit', $1::boolean OR d.user_id = $2))), '[]'::json) AS f
+            FROM public.demand_point d LEFT JOIN public.tbl_users u ON u.id = d.user_id
+            WHERE d.geom IS NOT NULL", array($isAdmin ? 't' : 'f', $uid));
     echo '{"type":"FeatureCollection","features":' . $r['f'] . '}'; exit;
 
 case 'point_add':
@@ -115,8 +126,7 @@ case 'point_add':
 
 case 'point_save':
     $pid = (int) p('p_id');
-    $cur = row($db, 'SELECT p_id, device_id FROM public.demand_point WHERE p_id = $1 AND user_id = $2', array($pid, $uid));
-    if (!$cur) fail('That demand point no longer exists.', 404);
+    $cur = may_edit($db, $pid);
     $status = p('status'); $dbop = p('db_oper'); $remarks = p('remarks');
     $house = p('house_no'); $street = p('str_name'); $tranx = p('dist_tranx'); $comment = p('comment');
     $meters = array_values(array_filter(array_map('trim', explode(',', p('meter_no'))), 'strlen'));
@@ -151,8 +161,8 @@ case 'point_save':
     pg_query($db, 'BEGIN');
     $r = row($db, "UPDATE public.demand_point SET status = $1, db_oper = $2, remarks = $3, house_no = $4, str_name = $5,
                           dist_tranx = $6, meter_no = $7, comment = $8
-                   WHERE p_id = $9 AND user_id = $10 RETURNING $DP_COLS",
-             array($status, $dbop, $remarks, $house, $street, $tranx, $meter === '' ? null : $meter, $comment, $pid, $uid));
+                   WHERE p_id = $9 RETURNING $DP_COLS",
+             array($status, $dbop, $remarks, $house, $street, $tranx, $meter === '' ? null : $meter, $comment, $pid));
     foreach ($meters as $m) q($db, 'UPDATE public.opc_new SET device_id = $1 WHERE device_no = $2', array($cur['device_id'], $m));
     pg_query($db, 'COMMIT');
     out(array('ok' => true, 'point' => $r, 'linked_meters' => count($meters)));
@@ -160,18 +170,18 @@ case 'point_save':
 case 'point_move':
     $lng = num('lng'); $lat = num('lat');
     $r = row($db, "UPDATE public.demand_point SET geom = ST_SetSRID(ST_MakePoint($1, $2), 4326)
-                   WHERE p_id = $3 AND user_id = $4 RETURNING $DP_COLS", array($lng, $lat, (int) p('p_id'), $uid));
+                   WHERE p_id = $3 RETURNING $DP_COLS", array($lng, $lat, may_edit($db, p('p_id'))['p_id']));
     if (!$r) fail('That demand point no longer exists.', 404);
     out(array('ok' => true, 'point' => $r));
 
 case 'point_delete':
-    $r = row($db, 'DELETE FROM public.demand_point WHERE p_id = $1 AND user_id = $2 RETURNING p_id, device_id', array((int) p('p_id'), $uid));
+    $r = row($db, 'DELETE FROM public.demand_point WHERE p_id = $1 RETURNING p_id, device_id', array(may_edit($db, p('p_id'))['p_id']));
     if (!$r) fail('That demand point no longer exists.', 404);
     out(array('ok' => true, 'deleted' => $r));
 
 case 'point_find':
     $col = p('by') === 'meter' ? 'meter_no' : 'device_id';
-    $r = row($db, "SELECT $DP_COLS FROM public.demand_point WHERE $col = $1 AND user_id = $2 AND geom IS NOT NULL LIMIT 1", array(p('q'), $uid));
+    $r = row($db, "SELECT $DP_COLS FROM public.demand_point WHERE $col = $1 AND geom IS NOT NULL LIMIT 1", array(p('q')));
     if (!$r) fail('No demand point matches "' . p('q') . '".', 404);
     out(array('ok' => true, 'point' => $r));
 
@@ -193,7 +203,7 @@ case 'suggest':
                   array(addcslashes($term, '%_\\') . '%'));
     } else {
         $col = $by === 'meter' ? 'meter_no' : 'device_id';
-        $r = rows($db, "SELECT DISTINCT $col AS t FROM public.demand_point WHERE $col ILIKE $1 AND user_id = $2 ORDER BY 1 LIMIT 8", array(like($term), $uid));
+        $r = rows($db, "SELECT DISTINCT $col AS t FROM public.demand_point WHERE $col ILIKE $1 ORDER BY 1 LIMIT 8", array(like($term)));
     }
     out(array_map(function ($x) { return $x['t']; }, $r));
 
@@ -237,8 +247,8 @@ case 'customer_restore':
     out(array('ok' => true, 'customer' => $r));
 
 case 'summary':
-    $r = row($db, "SELECT (SELECT count(*) FROM public.demand_point WHERE user_id = $1) AS points,
-                          (SELECT count(*) FROM public.demand_point WHERE user_id = $1 AND coalesce(meter_no, '') <> '') AS with_meter,
+    $r = row($db, "SELECT (SELECT count(*) FROM public.demand_point WHERE $1::int IS NOT NULL) AS points,
+                          (SELECT count(*) FROM public.demand_point WHERE coalesce(meter_no, '') <> '') AS with_meter,
                           (SELECT greatest(reltuples, 0)::bigint FROM pg_class WHERE oid = 'public.opc_new'::regclass) AS customers,
                           (SELECT count(*) FROM public.lv_boundary) AS boundaries", array($uid));
     out(array('ok' => true) + array_map('intval', $r));

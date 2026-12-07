@@ -276,8 +276,14 @@
     $('f_house').value = p.house_no || ''; $('f_street').value = p.str_name || ''; $('f_tranx').value = p.dist_tranx || '';
     $('f_remarks').value = p.remarks || ''; $('f_comment').value = p.comment || ''; $('f_file').value = '';
     meterNote('Several meters on one point? Separate them with commas.');
+    // everyone sees every point; only the person who added it (or an admin) can change it
+    var editable = p.can_edit !== false;
+    $('dpOwner').textContent = 'Added by ' + (p.added_by || 'unknown user') + (editable ? '' : '. Only they or an admin can change it.');
+    $('dpForm').querySelectorAll('input, select, textarea').forEach(function (el) { if (el.type !== 'hidden') el.disabled = !editable; });
+    $('btnSave').hidden = $('btnMove').hidden = $('btnDelete').hidden = !editable;
+    if (!editable) meterNote('');
     markSelected(f);
-    if (focusMeter) $('f_meter').focus();
+    if (focusMeter && editable) $('f_meter').focus();
   }
   function clearSelection() {
     state.selected = null;
@@ -331,7 +337,7 @@
       });
     }).catch(function (err) { meterNote(err.message, 'bad'); oops(err); }).then(function () { btn.disabled = false; });
   });
-  $('btnMove').addEventListener('click', function () { setMode('move'); });
+  $('btnMove').addEventListener('click', function () { if (state.selected && state.selected.can_edit !== false) setMode('move'); });
   $('btnDelete').addEventListener('click', function () {
     var p = state.selected; if (!p) return;
     confirmDelete('Delete ' + (p.device_id || 'this point') + '?', 'The demand point and its details are removed for good.').then(function (yes) {

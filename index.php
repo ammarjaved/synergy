@@ -56,6 +56,7 @@ session_write_close();
         <div class="tag" id="dpTag">
           <div class="id" id="dpDevice"></div>
           <div class="where" id="dpWhere"></div>
+          <div class="where" id="dpOwner"></div>
         </div>
         <input type="hidden" name="p_id" id="f_pid">
 
@@ -192,6 +193,6 @@ session_write_close();
 
 <script>window.SYNERGY = { userId: <?php echo $userId; ?> };</script>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="scripts/app.js?v=11"></script>
+<script src="scripts/app.js?v=12"></script>
 </body>
 </html>
